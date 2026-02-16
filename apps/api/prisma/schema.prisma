@@ -1,0 +1,230 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Repository {
+  id              String             @id @default(cuid())
+  owner           String
+  name            String
+  fullName        String
+  description     String?
+  defaultBranch   String             @default("main")
+  stars           Int                @default(0)
+  forks           Int                @default(0)
+  openIssues      Int                @default(0)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  lastSyncedAt    DateTime?
+  commits         Commit[]
+  syncJobs        SyncJob[]
+  languageSnapshots LanguageSnapshot[]
+  refactorings    RefactoringEvent[]
+  fileChurnMetrics FileChurnMetric[]
+  releases        Release[]
+  testRuns        TestRun[]
+  coverageSnapshots CoverageSnapshot[]
+
+  @@unique([owner, name])
+  @@index([owner, name])
+}
+
+model SyncJob {
+  id              String   @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  status          String   @default("PENDING") // PENDING, RUNNING, COMPLETED, FAILED
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  error           String?
+  progress        Json?    // {commitsFetched: number, totalCommits?: number, message?: string}
+  fromDate        DateTime?
+  toDate          DateTime?
+  branches        String[] @default([])
+  
+  @@index([repositoryId, status])
+  @@index([startedAt])
+}
+
+model User {
+  id              String   @id @default(cuid())
+  login           String   @unique
+  name            String?
+  email           String?
+  avatarUrl       String?
+  type            String   @default("User") // User, Bot
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  commits         Commit[]
+  
+  @@index([login])
+}
+
+model Commit {
+  id              String       @id @default(cuid())
+  sha             String       @unique
+  repositoryId    String
+  repository      Repository   @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  authorId        String
+  author          User         @relation(fields: [authorId], references: [id])
+  message         String
+  committedAt     DateTime
+  additions       Int          @default(0)
+  deletions       Int          @default(0)
+  changedFiles    Int          @default(0)
+  branch          String?
+  parentShas      String[]     @default([])
+  createdAt       DateTime     @default(now())
+  files           CommitFile[]
+  
+  @@index([repositoryId, committedAt])
+  @@index([authorId])
+  @@index([sha])
+}
+
+model CommitFile {
+  id              String   @id @default(cuid())
+  commitId        String
+  commit          Commit   @relation(fields: [commitId], references: [id], onDelete: Cascade)
+  filename        String
+  status          String   // added, removed, modified, renamed
+  additions       Int      @default(0)
+  deletions       Int      @default(0)
+  changes         Int      @default(0)
+  patch           String?  @db.Text
+  previousFilename String?
+  
+  @@index([commitId])
+  @@index([filename])
+}
+
+model LanguageSnapshot {
+  id              String     @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  timestamp       DateTime
+  interval        String     // WEEKLY, MONTHLY
+  languages       Json       // [{language: string, bytes: number, percentage: number}]
+  createdAt       DateTime   @default(now())
+  
+  @@index([repositoryId, timestamp])
+  @@index([interval])
+}
+
+model RefactoringEvent {
+  id                  String     @id @default(cuid())
+  repositoryId        String
+  repository          Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commitSha           String
+  filePath            String?
+  refactoringType     String
+  refactoringFamily   String?
+  category            String?    // GENERAL_SE, VR_SPECIFIC, NOT_REFACTORING
+  source              String     // TOOL_DETECTED, MANUAL
+  confidence          Float?
+  notes               String?    @db.Text
+  metadata            Json?      // Additional tool-specific metadata
+  createdAt           DateTime   @default(now())
+  
+  @@index([repositoryId, commitSha])
+  @@index([refactoringType])
+  @@index([category])
+  @@index([source])
+}
+
+model FileChurnMetric {
+  id              String     @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  filePath        String
+  windowStart     DateTime
+  windowEnd       DateTime
+  changeCount     Int        @default(0)
+  additions       Int        @default(0)
+  deletions       Int        @default(0)
+  uniqueAuthors   Int        @default(0)
+  createdAt       DateTime   @default(now())
+  
+  @@unique([repositoryId, filePath, windowStart])
+  @@index([repositoryId, changeCount])
+  @@index([filePath])
+}
+
+model Release {
+  id              String     @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  tagName         String
+  name            String?
+  commitSha       String
+  createdAt       DateTime
+  publishedAt     DateTime?
+  deployedAt      DateTime?
+  deploymentStatus String?   // success, failure, pending
+  environment     String?    // production, staging, etc
+  changeCount     Int        @default(0)
+  notes           String?    @db.Text
+  metadata        Json?
+  
+  @@unique([repositoryId, tagName])
+  @@index([repositoryId, publishedAt])
+  @@index([deploymentStatus])
+}
+
+model TestRun {
+  id              String     @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commitSha       String
+  runAt           DateTime
+  duration        Int?       // milliseconds
+  totalTests      Int        @default(0)
+  passedTests     Int        @default(0)
+  failedTests     Int        @default(0)
+  skippedTests    Int        @default(0)
+  status          String     // success, failure, error
+  branch          String?
+  testCases       TestCase[]
+  
+  @@index([repositoryId, runAt])
+  @@index([commitSha])
+  @@index([status])
+}
+
+model TestCase {
+  id              String     @id @default(cuid())
+  testRunId       String
+  testRun         TestRun    @relation(fields: [testRunId], references: [id], onDelete: Cascade)
+  name            String
+  className       String?
+  status          String     // passed, failed, skipped, flaky
+  duration        Int?       // milliseconds
+  failureMessage  String?    @db.Text
+  stackTrace      String?    @db.Text
+  flakyCount      Int        @default(0)
+  
+  @@index([testRunId])
+  @@index([name, className])
+  @@index([status])
+}
+
+model CoverageSnapshot {
+  id              String     @id @default(cuid())
+  repositoryId    String
+  repository      Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  commitSha       String
+  timestamp       DateTime
+  lineCoverage    Float      // percentage
+  branchCoverage  Float?     // percentage
+  functionCoverage Float?    // percentage
+  totalLines      Int        @default(0)
+  coveredLines    Int        @default(0)
+  fileCoverages   Json?      // [{file: string, coverage: number}]
+  
+  @@index([repositoryId, timestamp])
+  @@index([commitSha])
+}
